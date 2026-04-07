@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <title>DB8 | Nexus Ingest</title>
+    <style>
+        :root {
+            --db8-blue: #1464FF; --db8-dark: #020814; --bg: #050E21; --card: #0A1E46; --text: #E0E6ED;
+            --glass: rgba(255, 255, 255, 0.03); --border: rgba(255, 255, 255, 0.1);
+        }
+        [data-theme="light"] {
+            --bg: #F4F7FA; --card: #FFFFFF; --text: #0A1E46; --glass: rgba(0, 0, 0, 0.02); --border: rgba(0, 0, 0, 0.08);
+        }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); margin: 0; display: grid; grid-template-columns: 320px 1fr; height: 100vh; transition: 0.4s; }
+
+        /* Sidebar & Ingest Area */
+        .sidebar { background: var(--db8-dark); padding: 30px; border-right: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; gap: 25px; }
+        .ingest-zone { 
+            border: 2px dashed var(--border); border-radius: 12px; padding: 20px; text-align: center; 
+            transition: 0.3s; cursor: pointer; background: var(--glass);
+        }
+        .ingest-zone:hover { border-color: var(--db8-blue); background: rgba(20, 100, 255, 0.05); }
+        .file-label { font-size: 12px; font-weight: bold; color: var(--db8-blue); display: block; margin-top: 10px; }
+
+        /* Main Search UI */
+        .main { padding: 40px; overflow-y: auto; display: flex; flex-direction: column; align-items: center; }
+        .search-stack { width: 100%; max-width: 800px; }
+        .search-bar { 
+            display: flex; background: var(--card); border: 1px solid var(--border); 
+            border-radius: 20px; padding: 5px; box-shadow: 0 30px 60px -12px rgba(0,0,0,0.5); 
+        }
+        input#mainQuery { flex: 1; border: none; background: transparent; padding: 18px; font-size: 18px; color: var(--text); outline: none; }
+        
+        /* Dynamic Badges */
+        .engine-tabs { display: flex; gap: 10px; margin: 20px 0; justify-content: center; }
+        .tab-btn { padding: 8px 20px; border-radius: 15px; border: 1px solid var(--border); background: var(--glass); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 700; transition: 0.2s; }
+        .tab-btn.active { background: var(--db8-blue); border-color: var(--db8-blue); color: white; }
+
+        /* Result Visualization */
+        #resultGrid { width: 100%; display: grid; gap: 15px; margin-top: 30px; }
+        .nexus-card { background: var(--card); padding: 20px; border-radius: 15px; border: 1px solid var(--border); border-left: 6px solid var(--db8-blue); animation: pop 0.4s ease forwards; }
+        @keyframes pop { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+        .source-tag { font-size: 10px; opacity: 0.5; text-transform: uppercase; margin-bottom: 5px; display: block; }
+    </style>
+</head>
+<body>
+
+<aside class="sidebar">
+    <div style="font-size: 22px; font-weight: 900;">DB8<span style="color:var(--db8-blue);">_INGEST</span></div>
+    
+    <div class="ingest-zone" onclick="document.getElementById('fileInput').click()">
+        <span style="font-size: 24px;">📁</span>
+        <span class="file-label">Import CSV / JSON</span>
+        <input type="file" id="fileInput" hidden accept=".csv,.json" onchange="handleFileUpload(event)">
+    </div>
+
+    <div style="font-size: 11px; opacity: 0.5; text-transform: uppercase; letter-spacing: 1px;">Session Inventory</div>
+    <div id="fileStatus" style="font-size: 13px; color: #00FF88;">Ready for data...</div>
+    <div id="inventoryCount" style="font-size: 24px; font-weight: 800;">0 <span style="font-size: 12px; opacity:0.5;">Records</span></div>
+</aside>
+
+<main class="main">
+    <div class="search-stack">
+        <div class="search-bar">
+            <input type="text" id="mainQuery" placeholder="Search uploaded files or the web..." autocomplete="off">
+            <button onclick="runSearch()" style="background:var(--db8-blue); color:white; border:none; padding:10px 30px; border-radius:15px; cursor:pointer; font-weight:800;">SEARCH</button>
+        </div>
+
+        <div class="engine-tabs">
+            <button class="tab-btn active" onclick="setMode('internal', this)">INTERNAL</button>
+            <button class="tab-btn" onclick="setMode('google', this)">GOOGLE</button>
+            <button class="tab-btn" onclick="setMode('bing', this)">BING</button>
+        </div>
+
+        <div id="resultGrid"></div>
+    </div>
+</main>
+
+<script>
+    let currentMode = 'internal';
+    let localDatabase = []; // This holds your static + uploaded data
+
+    // --- 1. DATA INGESTION ENGINE ---
+    function handleFileUpload(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const content = e.target.result;
+            if (file.name.endsWith('.json')) {
+                const data = JSON.parse(content);
+                // Standardize to array
+                const newRecords = Array.isArray(data) ? data : [data];
+                importToDatabase(newRecords, "JSON_UPLOAD");
+            } else if (file.name.endsWith('.csv')) {
+                const rows = content.split('\n').filter(r => r.trim() !== '');
+                const headers = rows[0].split(',');
+                const newRecords = rows.slice(1).map(row => {
+                    const values = row.split(',');
+                    return headers.reduce((obj, h, i) => {
+                        obj[h.trim()] = values[i]?.trim();
+                        return obj;
+                    }, {});
+                });
+                importToDatabase(newRecords, "CSV_UPLOAD");
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function importToDatabase(records, source) {
+        // Map everything to a standard {title, desc} for the search engine
+        const standardized = records.map(r => ({
+            title: r.title || r.name || Object.values(r)[0],
+            desc: r.desc || r.description || Object.values(r)[1] || "Imported Data Entry",
+            source: source
+        }));
+        localDatabase = [...localDatabase, ...standardized];
+        document.getElementById('inventoryCount').innerHTML = `${localDatabase.length} <span style="font-size:12px; opacity:0.5;">Records</span>`;
+        document.getElementById('fileStatus').innerText = "Data merged successfully!";
+    }
+
+    // --- 2. SEARCH LOGIC ---
+    function runSearch() {
+        const q = document.getElementById('mainQuery').value.trim().toLowerCase();
+        const grid = document.getElementById('resultGrid');
+        grid.innerHTML = '';
+
+        if (!q) return;
+
+        if (currentMode === 'internal') {
+            const matches = localDatabase.filter(r => 
+                r.title.toString().toLowerCase().includes(q) || 
+                r.desc.toString().toLowerCase().includes(q)
+            );
+            grid.innerHTML = matches.map(m => `
+                <div class="nexus-card">
+                    <span class="source-tag">${m.source}</span>
+                    <h3>${m.title}</h3>
+                    <p style="opacity:0.7;">${m.desc}</p>
+                </div>
+            `).join('') || '<p style="text-align:center">No local matches found. Try uploading a file!</p>';
+        } else {
+            const base = currentMode === 'google' ? 'https://google.com' : 'https://bing.com';
+            window.open(`${base}/search?q=${encodeURIComponent(q)}`, '_blank');
+        }
+    }
+
+    function setMode(mode, el) {
+        currentMode = mode;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        el.classList.add('active');
+    }
+</script>
+</body>
+</html>
